@@ -15,8 +15,9 @@ Para atualizar depois de mudar o código: `git pull && docker compose up -d --bu
 
 ### Imagem pronta (GHCR)
 
-O workflow `.github/workflows/docker.yml` publica `ghcr.io/mfelipedias/braco-3d` a cada push na `main`
-(tags `latest` e `sha-xxxxxxx`) e em tags `v*`.
+O job `imagem` do workflow `.github/workflows/ci-cd.yml` publica `ghcr.io/mfelipedias/braco-3d` a cada
+push na `main` (tags `latest` e `sha-xxxxxxx`) e em tags `v*`, depois que os testes passam (veja
+[Pipeline](#pipeline-cicd) abaixo).
 
 ```bash
 docker pull ghcr.io/mfelipedias/braco-3d:latest
@@ -30,6 +31,21 @@ Cloudflare Tunnel, `tailscale serve`), a aplicação funciona sem ajustes, inclu
 
 ## GitHub Pages
 
-O workflow `.github/workflows/pages.yml` publica a pasta `web/` em
-<https://mfelipedias.github.io/braco-3d/> a cada push que altere `web/`. O Pages já entrega HTTPS,
-então os gestos funcionam de qualquer lugar.
+O job `pages` do workflow `.github/workflows/ci-cd.yml` publica a pasta `web/` em
+<https://mfelipedias.github.io/braco-3d/> a cada push na `main`, depois que os testes passam. O Pages
+já entrega HTTPS, então os gestos funcionam de qualquer lugar.
+
+## Pipeline (CI/CD)
+
+```
+testes  ─┬─>  imagem  (ghcr.io)        push na main, tag v* ou execução manual
+fumaca  ─┴─>  pages   (GitHub Pages)   push na main ou execução manual
+```
+
+- **testes**: `node --check` em cada módulo de `web/js/` e `npm test` (pasta `tests/`).
+- **fumaca**: monta a imagem sem publicar, liga o container e confere `/healthz`, a página, os
+  módulos JS, os modelos (com o tipo `model/gltf-binary` do `nginx.conf`) e o modelo de gestos.
+- **imagem** e **pages** têm `needs: [testes, fumaca]`: se qualquer teste falhar, nada é publicado.
+  Cada um pede só a permissão de que precisa (`packages: write` ou `pages: write`); o resto do
+  workflow fica com `contents: read`.
+- Em pull request só `testes` e `fumaca` rodam.

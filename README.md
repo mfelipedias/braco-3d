@@ -87,7 +87,8 @@ braco-3d/
 │   ├── index.html
 │   ├── css/app.css
 │   ├── js/
-│   │   ├── app.js           # cena, cinemática, colisões, teclado e gestos
+│   │   ├── app.js           # cena, colisões, teclado e gestos
+│   │   ├── kinematics.js    # cinemática do braço (só contas, testada no Node)
 │   │   ├── config.js        # juntas, poses, teclas e gestos padrão
 │   │   └── ui.js            # avisos, abas, painéis, carregamento, ajuda
 │   ├── models/              # GLB exportados do Blender
@@ -98,10 +99,26 @@ braco-3d/
 │   ├── gerar_mesa.py        # roda por último (importa braço e vidrarias)
 │   └── cenas/               # arquivos .blend
 ├── docs/                    # documentação e imagens
+├── tests/                   # testes (node --test): cinemática, configuração e arquivos do site
 ├── teachable-machine/       # projeto .tm (local, fora do Git)
 ├── Dockerfile · nginx.conf · docker-compose.yml
-└── .github/workflows/       # GitHub Pages e imagem Docker (GHCR)
+└── .github/workflows/ci-cd.yml  # testes → imagem Docker (GHCR) e GitHub Pages
 ```
+
+## Testes e CI/CD
+
+```bash
+npm test        # Node 22 ou mais novo; não há dependências para instalar
+```
+
+Os testes ficam em `tests/` e usam o `node --test` embutido no Node. Eles conferem que a cinemática
+inversa e a direta se desfazem uma à outra, que o braço alcança todas as vidrarias, que os limites
+das juntas no JavaScript são os mesmos gravados pelo Blender no GLB e que nenhum arquivo citado
+pelo site está faltando.
+
+No GitHub, o workflow [`ci-cd.yml`](.github/workflows/ci-cd.yml) roda os testes e um teste de
+fumaça (liga o container e faz requisições a ele). Só se os dois passarem ele publica a imagem
+Docker e o GitHub Pages. Em pull request só os testes rodam. Detalhes em [docs/deploy.md](docs/deploy.md).
 
 ## Documentação
 

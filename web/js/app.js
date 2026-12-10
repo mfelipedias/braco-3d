@@ -10,8 +10,9 @@ import {
   CART, DEFAULT_GESTURES, hintFor,
 } from './config.js';
 import { say, setupTabs, setupPanels, setupHelp, loadProgress, loadDone, loadFailed } from './ui.js';
+import * as kin from './kinematics.js';
 
-const { degToRad, radToDeg, clamp } = THREE.MathUtils;
+const { degToRad, clamp } = THREE.MathUtils;
 const $ = (id) => document.getElementById(id);
 
 setupTabs();
@@ -63,22 +64,10 @@ floor.rotation.x = -Math.PI / 2;
 floor.receiveShadow = true;
 scene.add(floor);
 
-// Geometria do braço (m), lida dos nós do GLB para acompanhar a ESCALA usada em gerar_braco.py
-let SHOULDER_Y, L1, L2, PIVOT_X, FINGER_Y, PAD, GRIP_FROM_J4, PAD_R, PAD_A, TIP_REACH;
+// Geometria do braço (m), lida dos nós do GLB (as contas ficam em kinematics.js)
+let geo;
 function readArmGeometry(arm) {
-  const y = (n) => arm.getObjectByName(n).position.y;
-  SHOULDER_Y = y('J1_Base') + y('J2_Ombro');
-  L1 = y('J3_Cotovelo');
-  L2 = y('J4_Punho');
-  const k = L1 / 0.36;                                            // escala em relação às medidas 1:1 do script
-  const dedo = arm.getObjectByName('J6_Dedo_D').position;
-  PIVOT_X = dedo.x;
-  FINGER_Y = dedo.y;
-  PAD = { x: -0.0061 * k, z: 0.108 * k };                         // ponto de contato da almofada no dedo
-  TIP_REACH = 0.065 * k;                                          // quanto a ponta do dedo passa do ponto de pega
-  GRIP_FROM_J4 = y('J5_Rotacao') + FINGER_Y + PAD.z;              // punho → centro da pega
-  PAD_R = Math.hypot(PAD.x, PAD.z);
-  PAD_A = Math.atan2(-PAD.x, PAD.z);
+  geo = kin.armGeometry((n) => arm.getObjectByName(n).position);
 }
 
 const SPEED = +(new URLSearchParams(location.search).get('vel') ?? 1) || 1;  // ?vel=2 acelera as animações
@@ -99,27 +88,8 @@ function applyQ() {
   });
 }
 
-// Abertura da garra (graus) para que as almofadas fiquem a `gap` metros uma da outra
-function fingerForGap(gap) {
-  const s = clamp((gap / 2 - PIVOT_X) / PAD_R, -1, 1);
-  return clamp(radToDeg(Math.asin(s) + PAD_A), -5, 40);
-}
-
-// IK planar: ponto de pega a `r` m do eixo e `h` m de altura, garra apontando a3 graus a partir da vertical
-function ik(r, h, onlyA3) {
-  const list = onlyA3 !== undefined ? [onlyA3] : Array.from({ length: 25 }, (_, i) => 90 + i * 2.5);
-  for (const a3 of list) {
-    const a = degToRad(a3);
-    const wr = r - GRIP_FROM_J4 * Math.sin(a), wz = h - GRIP_FROM_J4 * Math.cos(a) - SHOULDER_Y;
-    const c = (wr * wr + wz * wz - L1 * L1 - L2 * L2) / (2 * L1 * L2);
-    if (Math.abs(c) > 1) continue;
-    const t3 = Math.acos(c);  // cotovelo para cima
-    const a1 = Math.atan2(wr, wz) - Math.atan2(L2 * Math.sin(t3), L1 + L2 * Math.cos(t3));
-    const sol = [a1, t3, a - a1 - t3].map(radToDeg);
-    if (sol.every((v, i) => v > JOINTS[i + 1].min + 1 && v < JOINTS[i + 1].max - 1)) return { sol, a3 };
-  }
-  return null;
-}
+const fingerForGap = (gap) => kin.fingerForGap(geo, gap);
+const ik = (r, h, onlyA3) => kin.ik(geo, r, h, onlyA3);
 
 function tween(to, ms) {
   const from = q.slice();
@@ -137,18 +107,7 @@ function tween(to, ms) {
   });
 }
 
-function plan(pos, item) {
-  const r = Math.hypot(pos.x, pos.z), psi = radToDeg(Math.atan2(-pos.z, pos.x));
-  const h = pos.y + item.userData.grip_height, d = item.userData.grip_diameter;
-  const grip = ik(r, h);
-  if (!grip) return null;
-  const back = d / 2 + TIP_REACH + 0.015;  // recuo para as pontas dos dedos não tocarem o vidro na aproximação
-  const app = ik(r - back, h), above = ik(r - back - 0.02, h + 0.06);
-  const lift = ik(r - 0.02, h + 0.10, grip.a3) ?? ik(r - 0.02, h + 0.10);
-  if (!app || !above || !lift) return null;
-  return { psi, grip: grip.sol, app: app.sol, above: above.sol, lift: lift.sol,
-           open: fingerForGap(d + 0.03), close: fingerForGap(d - 0.001) };
-}
+const plan = (pos, item) => kin.planGrasp(geo, pos, item.userData);
 
 const pose = (psi, arm, finger) => [psi, ...arm, 90, finger];
 
@@ -300,14 +259,7 @@ function moveJoint(i, value) {
 }
 
 // Ponto de pega atual no plano do braço: distância ao eixo da base (r), altura (h) e direção da garra (a3)
-function gripperPlanar() {
-  const a1 = degToRad(q[1]), a2 = a1 + degToRad(q[2]), a3 = a2 + degToRad(q[3]);
-  return {
-    r: L1 * Math.sin(a1) + L2 * Math.sin(a2) + GRIP_FROM_J4 * Math.sin(a3),
-    h: SHOULDER_Y + L1 * Math.cos(a1) + L2 * Math.cos(a2) + GRIP_FROM_J4 * Math.cos(a3),
-    a3: radToDeg(a3),
-  };
-}
+const gripperPlanar = () => kin.forward(geo, q[1], q[2], q[3]);
 
 // Move a garra em linha reta (subir/descer, avançar/recuar) mantendo a inclinação dela
 function moveCartesian(dr, dh) {
