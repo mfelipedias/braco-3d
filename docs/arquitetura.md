@@ -28,14 +28,18 @@ Um script inline no `index.html` vigia a tela de carregamento: sem WebGL, com na
 Os ângulos seguem a convenção do Blender, em graus. O eixo Y do Blender vira −Z no three.js, por isso
 as juntas de flexão aplicam `rotation.z = -ângulo`.
 
-A geometria (alturas, comprimentos L1/L2, posição dos dedos) é lida dos próprios nós do GLB em
-`readArmGeometry`, então mudar a escala em `gerar_braco.py` não exige mudar o JavaScript.
+A geometria (alturas, comprimentos L1/L2, posição dos dedos) é lida dos próprios nós do GLB por
+`armGeometry`, então mudar a escala em `gerar_braco.py` não exige mudar o JavaScript.
+
+As contas da cinemática (`armGeometry`, `ik`, `forward`, `fingerForGap`, `planGrasp`) ficam em
+`web/js/kinematics.js`, sem three.js e sem acesso à página, para que rodem também nos testes do
+Node (`tests/kinematics.test.js`). O `app.js` só as chama com a geometria do braço carregado.
 
 **Cinemática inversa** (`ik`): planar, no plano vertical definido pela base. Dado o ponto de pega
 (distância *r* ao eixo e altura *h*) e a direção da garra, resolve ombro, cotovelo e punho com
 “cotovelo para cima”; sem direção fixa, testa inclinações de 90° a 150° e fica com a primeira que respeita os limites.
 
-**Pegada automática** (`plan` + `pick`): recolhe o braço, gira a base, desce acima da peça, aproxima com a garra
+**Pegada automática** (`planGrasp` + `pick`): recolhe o braço, gira a base, desce acima da peça, aproxima com a garra
 aberta (recuo calculado pelo diâmetro da vidraria), fecha, prende a peça ao punho e levanta.
 `devolver` faz o caminho inverso.
 

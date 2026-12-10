@@ -1,0 +1,136 @@
+# CI/CD do simulador: testa e, só se tudo passar, publica.
+#
+#   testes ─┬─> imagem  (Docker no ghcr.io)   em push na main, tag v* ou execução manual
+#   fumaca ─┴─> pages   (GitHub Pages)        em push na main ou execução manual
+#
+# Em pull request rodam só os testes: nada é publicado.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+# Permissão mínima para todos os jobs; quem publica pede mais, só para si.
+permissions:
+  contents: read
+
+# Um push novo no mesmo PR cancela o teste antigo. Na main não cancela: deploy pela metade é pior.
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ---------------------------------------------------------------- CI: testes
+  testes:
+    name: Testes (node --test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Sintaxe dos módulos do site
+        run: for f in web/js/*.js; do node --check "$f"; done
+
+      # Cinemática, configuração e arquivos do site (pasta tests/). Sem npm ci: não há dependências.
+      - name: Testes
+        run: npm test
+
+  fumaca:
+    # "Teste de fumaça": liga o container de verdade e vê se ele responde. Pega Dockerfile ou
+    # nginx.conf quebrados, que os testes de unidade não enxergam.
+    name: Teste de fumaça do container
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build da imagem (sem publicar)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true            # deixa a imagem no Docker local do runner para o próximo passo
+          tags: braco-3d:teste
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Subir o container
+        run: docker run -d --name braco -p 8080:80 braco-3d:teste
+
+      - name: O site responde
+        run: |
+          set -e
+          url=http://localhost:8080
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 $url/healthz  # espera o nginx ligar
+          curl -fsS $url/ | grep -q 'type="importmap"'
+          for f in js/app.js js/kinematics.js js/config.js models/braco_robotico.glb modelo-gestos/model.json; do
+            curl -fsS -o /dev/null -w "%{http_code}  %{content_type}  /$f\n" $url/$f
+          done
+          curl -fsSI $url/models/mesa.glb | grep -qi '^content-type: model/gltf-binary'
+
+      - name: Log do nginx (se algo falhou)
+        if: failure()
+        run: docker logs braco
+
+  # ---------------------------------------------------------------- CD: publicação
+  imagem:
+    name: Publicar imagem no GHCR
+    needs: [testes, fumaca]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+            type=sha,format=short
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha  # mesmas camadas do teste de fumaça: quase nada é refeito
+
+  pages:
+    name: Publicar no GitHub Pages
+    needs: [testes, fumaca]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v4
